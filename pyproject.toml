@@ -1,6 +1,6 @@
 [project]
 authors     = [{name = "Artem Nizhyvenko", email = "artem_nizhyvenko@proton.me"}]
-description = "Network programming coursework: Flask web server with Basic Auth and a REST API"
+description = "Mini-SOC: honeypot sensors, port scanning and alerting behind a Flask REST API with Basic Auth"
 name        = "Network_Programming_Coursework"
 readme      = "README.md"
 version     = "0.1.0"
@@ -15,6 +15,7 @@ requires-python = ">=3.15"
 [dependency-groups]
 dev = [
   "pytest>=9.2.0",
+  "pytest-cov>=7.1.0",
   "ruff>=0.17.6",
   "ty>=0.0.110",
 ]
@@ -30,7 +31,7 @@ requires      = ["uv_build>=0.13,<0.14"]
 required-version = ">=0.9"
 
 [tool.uv.build-backend]
-module-name = "coursework"
+module-name = "minisoc"
 
 [tool.ruff]
 exclude = [
@@ -83,7 +84,7 @@ unfixable = []
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["PLR2004", "S101", "S314"]
 
 [tool.ruff.format]
 docstring-code-format     = false
@@ -98,6 +99,23 @@ python-version = "3.15"
 [tool.ty.terminal]
 error-on-warning = true
 
+# Flask's test responses type their JSON body as `Any | None`; asserting on it is the point of the tests.
+[[tool.ty.overrides]]
+include = ["tests/**"]
+rules   = {invalid-argument-type = "ignore", not-iterable = "ignore", not-subscriptable = "ignore", unsupported-operator = "ignore"}
+
+[project.scripts]
+minisoc-honeypot = "minisoc.honeypot:main"
+
 [tool.pytest]
-addopts   = ["--strict-markers"]
+addopts   = ["--strict-markers", "--cov", "--cov-report=term-missing"]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["minisoc"]
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":']
+fail_under   = 90
+show_missing = true

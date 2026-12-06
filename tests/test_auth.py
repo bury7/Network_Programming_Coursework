@@ -1,37 +1,73 @@
+from contextlib import closing
 from http import HTTPStatus
 
 lazy from flask import Flask
 lazy from flask.testing import FlaskClient
 
-from tests.conftest import ADMIN
+from minisoc.storage import AlertStore, AuditLog, connect
+from tests.conftest import ADMIN, ANALYST
 
 
 def test_request_without_credentials_is_rejected(client: FlaskClient) -> None:
     response = client.get("/")
     assert response.status_code == HTTPStatus.UNAUTHORIZED
-    assert response.headers["WWW-Authenticate"] == "Basic realm=Coursework"
+    assert response.headers["WWW-Authenticate"] == "Basic realm=Mini-SOC"
     assert response.json == {"error": "Valid username and password are required"}
 
 
-def test_wrong_password_is_rejected(client: FlaskClient) -> None:
+def test_wrong_password_and_unknown_user_are_rejected(client: FlaskClient) -> None:
     assert client.get("/", auth=(ADMIN[0], "wrong")).status_code == HTTPStatus.UNAUTHORIZED
-
-
-def test_unknown_user_is_rejected(client: FlaskClient) -> None:
     assert client.get("/", auth=("nobody", ADMIN[1])).status_code == HTTPStatus.UNAUTHORIZED
 
 
-def test_valid_credentials_are_accepted(client: FlaskClient) -> None:
-    response = client.get("/", auth=ADMIN)
+def test_valid_credentials_return_service_info(client: FlaskClient) -> None:
+    response = client.get("/", auth=ANALYST)
     assert response.status_code == HTTPStatus.OK
-    assert response.text == "Hello World!"
+    assert response.json["service"] == "Mini-SOC"
+    assert response.json["user"] == {"username": "analyst", "role": "analyst"}
 
 
-def test_add_user_command_creates_and_updates_user(app: Flask, client: FlaskClient) -> None:
+def test_health_needs_no_credentials(client: FlaskClient) -> None:
+    assert client.get("/health").json == {"status": "ok"}
+
+
+def test_repeated_failures_lock_the_address_and_raise_an_alert(app: Flask, client: FlaskClient) -> None:
+    for _ in range(3):
+        assert client.get("/", auth=(ADMIN[0], "guess")).status_code == HTTPStatus.UNAUTHORIZED
+
+    locked = client.get("/", auth=ADMIN)
+    assert locked.status_code == HTTPStatus.TOO_MANY_REQUESTS
+    assert locked.headers["Retry-After"] == "900"
+
+    with closing(connect(app.config["DATABASE"])) as connection:
+        alerts = AlertStore(connection).list_alerts(None, None)
+        audit = AuditLog(connection).list_entries(None, 10, 0)
+    assert [(alert["rule"], alert["source"]) for alert in alerts] == [("api-bruteforce", "127.0.0.1")]
+    assert {entry["action"] for entry in audit} == {"login.failed"}
+
+
+def test_successful_login_resets_the_failure_count(client: FlaskClient) -> None:
+    for _ in range(2):
+        client.get("/", auth=(ADMIN[0], "guess"))
+    assert client.get("/", auth=ADMIN).status_code == HTTPStatus.OK
+    for _ in range(2):
+        client.get("/", auth=(ADMIN[0], "guess"))
+    assert client.get("/", auth=ADMIN).status_code == HTTPStatus.OK
+
+
+def test_analyst_cannot_use_admin_endpoints(client: FlaskClient) -> None:
+    assert client.get("/api/users", auth=ANALYST).status_code == HTTPStatus.FORBIDDEN
+    assert client.post("/api/targets", json={}, auth=ANALYST).status_code == HTTPStatus.FORBIDDEN
+    assert client.get("/api/users", auth=ADMIN).status_code == HTTPStatus.OK
+
+
+def test_cli_commands_create_users_and_sensors(app: Flask, client: FlaskClient) -> None:
     runner = app.test_cli_runner()
-    assert "User bob saved." in runner.invoke(args=["add-user", "bob", "--password", "first"]).output
-    assert client.get("/", auth=("bob", "first")).status_code == HTTPStatus.OK
+    result = runner.invoke(args=["add-user", "bob", "--role", "admin", "--password", "bob-password-1"])
+    assert "User bob saved with role admin." in result.output
+    assert client.get("/api/users", auth=("bob", "bob-password-1")).status_code == HTTPStatus.OK
 
-    runner.invoke(args=["add-user", "bob", "--password", "second"])
-    assert client.get("/", auth=("bob", "first")).status_code == HTTPStatus.UNAUTHORIZED
-    assert client.get("/", auth=("bob", "second")).status_code == HTTPStatus.OK
+    output = runner.invoke(args=["add-sensor", "edge"]).output
+    key = output.rsplit(": ", 1)[1].strip()
+    response = client.post("/api/events", json={}, headers={"X-Sensor-Key": key})
+    assert response.status_code == HTTPStatus.BAD_REQUEST

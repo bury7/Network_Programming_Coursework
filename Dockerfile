@@ -33,5 +33,8 @@ RUN apt-get update \
     && chown appuser instance
 USER appuser
 
-EXPOSE 5000
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--access-logfile", "-", "coursework:create_app()"]
+# 5000 is the API; the rest are honeypot ports used when the image runs minisoc-honeypot.
+EXPOSE 5000 2121 2222 2323 2525 8081
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)" || exit 1
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "4", "--preload", "--access-logfile", "-", "minisoc:create_app()"]

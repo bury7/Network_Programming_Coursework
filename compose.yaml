@@ -1,0 +1,39 @@
+# Mini-SOC stack: the API and one honeypot sensor that reports to it.
+# Run: cp env.example .env, set the secrets, then docker compose up --build
+services:
+  api:
+    build: .
+    image: minisoc
+    environment:
+      MINISOC_ADMIN_USERNAME: ${MINISOC_ADMIN_USERNAME:-admin}
+      MINISOC_ADMIN_PASSWORD: ${MINISOC_ADMIN_PASSWORD:?set MINISOC_ADMIN_PASSWORD in .env}
+      MINISOC_SENSOR_NAME: honeypot-1
+      MINISOC_SENSOR_KEY: ${SENSOR_KEY:?set SENSOR_KEY in .env}
+      MINISOC_TELEGRAM_BOT_TOKEN: ${MINISOC_TELEGRAM_BOT_TOKEN:-}
+      MINISOC_TELEGRAM_CHAT_ID: ${MINISOC_TELEGRAM_CHAT_ID:-}
+      MINISOC_INTEL_ENABLED: ${MINISOC_INTEL_ENABLED:-false}
+    ports:
+      - "5000:5000"
+    volumes:
+      - minisoc-data:/app/instance
+
+  honeypot:
+    image: minisoc
+    command: ["minisoc-honeypot"]
+    environment:
+      SENSOR_API_URL: http://api:5000
+      SENSOR_KEY: ${SENSOR_KEY:?set SENSOR_KEY in .env}
+    ports:
+      - "2121:2121"
+      - "2222:2222"
+      - "2323:2323"
+      - "2525:2525"
+      - "8081:8081"
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  minisoc-data:

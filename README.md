@@ -193,6 +193,32 @@ Settings come from environment variables named `MINISOC_` plus the setting name.
 
 The sensor reads `SENSOR_API_URL` (default `http://127.0.0.1:5000`), `SENSOR_KEY`, `HONEYPOT_HOST` (default `0.0.0.0`) and `HONEYPOT_LISTEN` (default `2222:ssh,2323:telnet,2121:ftp,2525:smtp,8081:http`).
 
+### Telegram alerts
+
+The running instance sends its alerts through [@minisoc_alerts_bot](https://t.me/minisoc_alerts_bot); the Lab 1 bot [@network_labs_bot](https://t.me/network_labs_bot) works too. To use your own bot:
+
+1. Create it with [@BotFather](https://t.me/BotFather) (`/newbot`) and keep the token it sends.
+2. Open the bot and press **Start**: a bot can only write to chats that wrote to it first.
+3. Open `https://api.telegram.org/bot<token>/getUpdates` and take `chat.id` from the `/start` message.
+4. Start the API with both variables set:
+
+```bash
+read -rs "MINISOC_TELEGRAM_BOT_TOKEN?Token: " && export MINISOC_TELEGRAM_BOT_TOKEN   # zsh; in bash: read -rsp "Token: " ...
+export MINISOC_TELEGRAM_CHAT_ID=<chat id>
+uv run flask --app minisoc run
+```
+
+Every new alert then arrives as a message such as:
+
+```
+🔴 Mini-SOC alert #1 [high]
+Rule: honeypot-bruteforce
+Source: 127.0.0.1
+5 connections to ssh port 2222 within 5 min
+```
+
+`flask run` does not read the `.env` file; Docker Compose does, so for the containers put both variables there.
+
 ### Tests and checks
 
 ```bash

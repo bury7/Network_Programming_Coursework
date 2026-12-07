@@ -1,5 +1,5 @@
 [project]
-authors     = [{name = "Artem Nizhyvenko", email = "artem_nizhyvenko@proton.me"}]
+authors     = [{name = "Artem Nizhyvenko"}]
 description = "Mini-SOC: honeypot sensors, port scanning and alerting behind a Flask REST API with Basic Auth"
 name        = "Network_Programming_Coursework"
 readme      = "README.md"

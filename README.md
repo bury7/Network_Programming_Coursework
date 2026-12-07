@@ -101,6 +101,7 @@ The same rule does not fire again for the same source while its alert is still o
 │   ├── web.py           # JSON and query helpers
 │   └── storage/         # schema, models and stores on SQLite
 ├── tests/               # pytest suite
+├── postman/             # Postman collection for the REST API
 ├── Dockerfile           # two-stage image, gunicorn
 ├── compose.yaml         # API and one sensor
 ├── env.example          # variables for Docker Compose
@@ -162,6 +163,16 @@ curl -u admin:password -H "Content-Type: application/json" \
 curl -u admin:password -X POST http://127.0.0.1:5000/api/targets/1/scans
 curl -u admin:password http://127.0.0.1:5000/api/scans/1
 ```
+
+### Postman
+
+Import `postman/minisoc.postman_collection.json` into Postman. The collection uses Basic Auth with the
+`username` and `password` collection variables (`admin` / `password`) and sends requests to `baseUrl`
+(`http://127.0.0.1:5000`); change them in the collection's Variables tab if needed. Run the whole
+collection with the Collection Runner: it checks `/health`, a request without credentials (401), a wrong
+password (401), then creates, reads, updates and deletes a target, starts a scan, gets the stats as JSON, XML
+and text, checks that an analyst can read but not change targets (403), lists events and alerts,
+acknowledges the first open alert (skipped when there is none) and reads the audit log. Every request has tests for its status code and body.
 
 ### Configuration
 

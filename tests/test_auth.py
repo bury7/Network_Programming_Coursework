@@ -1,10 +1,12 @@
 from contextlib import closing
 from http import HTTPStatus
 
+import pytest
 lazy from flask import Flask
 lazy from flask.testing import FlaskClient
 
-from minisoc.storage import AlertStore, AuditLog, connect
+from minisoc.db import get_db
+from minisoc.storage import AlertStore, AuditLog, SensorStore, connect
 from tests.conftest import ADMIN, ANALYST
 
 
@@ -46,13 +48,13 @@ def test_repeated_failures_lock_the_address_and_raise_an_alert(app: Flask, clien
     assert {entry["action"] for entry in audit} == {"login.failed"}
 
 
-def test_successful_login_resets_the_failure_count(client: FlaskClient) -> None:
+def test_successful_login_does_not_reset_the_failure_count(client: FlaskClient) -> None:
+    # Otherwise an attacker who knows one password could guess others from the same address without limit.
     for _ in range(2):
         client.get("/", auth=(ADMIN[0], "guess"))
-    assert client.get("/", auth=ADMIN).status_code == HTTPStatus.OK
-    for _ in range(2):
-        client.get("/", auth=(ADMIN[0], "guess"))
-    assert client.get("/", auth=ADMIN).status_code == HTTPStatus.OK
+    assert client.get("/", auth=ANALYST).status_code == HTTPStatus.OK
+    client.get("/", auth=(ADMIN[0], "guess"))
+    assert client.get("/", auth=ADMIN).status_code == HTTPStatus.TOO_MANY_REQUESTS
 
 
 def test_analyst_cannot_use_admin_endpoints(client: FlaskClient) -> None:
@@ -71,3 +73,10 @@ def test_cli_commands_create_users_and_sensors(app: Flask, client: FlaskClient) 
     key = output.rsplit(": ", 1)[1].strip()
     response = client.post("/api/events", json={}, headers={"X-Sensor-Key": key})
     assert response.status_code == HTTPStatus.BAD_REQUEST
+
+
+def test_cli_refuses_a_sensor_key_used_by_another_sensor(app: Flask) -> None:
+    with app.app_context():
+        SensorStore(get_db()).save("other", "shared-key")
+        with pytest.raises(ValueError, match="already used by another sensor"):
+            SensorStore(get_db()).save("sensor-1", "shared-key")

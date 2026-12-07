@@ -14,19 +14,20 @@ bp = Blueprint("admin", __name__, url_prefix="/api")
 bp.before_request(admin_required(lambda: None))
 
 
-def save_user(username: str) -> dict[str, object]:
-    data = json_object()
-    password, role = text_field(data, "password", 128), data.get("role", "analyst")
+def password_field(data: dict[str, object]) -> str:
+    password = text_field(data, "password", 128)
     if len(password) < MIN_PASSWORD_LENGTH:
         abort(400, f"password must have at least {MIN_PASSWORD_LENGTH} characters")
+    return password
+
+
+def role_field(data: dict[str, object]) -> str | None:
+    role = data.get("role")
+    if role is None:
+        return None
     if role not in ROLES:
         abort(400, f"role must be one of: {', '.join(ROLES)}")
-    users = UserStore(get_db())
-    current = users.get(username)
-    if current and current["role"] == "admin" and role != "admin" and users.count_admins() == 1:
-        abort(409, "Cannot demote the last admin")
-    users.save(username, password, role)
-    return users.get(username) or {}
+    return str(role)
 
 
 @bp.get("/users")
@@ -36,19 +37,33 @@ def list_users() -> ResponseReturnValue:
 
 @bp.post("/users")
 def create_user() -> ResponseReturnValue:
-    username = text_field(json_object(), "username", 64)
-    if UserStore(get_db()).get(username):
+    data = json_object()
+    username = text_field(data, "username", 64)
+    users = UserStore(get_db())
+    if users.get(username):
         abort(409, f"User {username} already exists")
-    user = save_user(username)
+    users.save(username, password_field(data), role_field(data) or "analyst")
+    user = users.get(username) or {}
     audit("user.create", f"{username} ({user['role']})")
     return jsonify(user), 201
 
 
 @bp.put("/users/<username>")
 def update_user(username: str) -> ResponseReturnValue:
-    if not UserStore(get_db()).get(username):
+    users = UserStore(get_db())
+    current = users.get(username)
+    if current is None:
         abort(404, f"User {username} not found")
-    user = save_user(username)
+    # Both fields are optional: a missing role keeps the current one, a missing password keeps the old password.
+    data = json_object()
+    password = password_field(data) if "password" in data else None
+    role = role_field(data)
+    if password is None and role is None:
+        abort(400, "Give a new password, a new role or both")
+    if current["role"] == "admin" and role not in {None, "admin"} and users.count_admins() == 1:
+        abort(409, "Cannot demote the last admin")
+    users.update(username, password=password, role=role)
+    user = users.get(username) or {}
     audit("user.update", f"{username} ({user['role']})")
     return jsonify(user)
 
@@ -71,7 +86,10 @@ def list_sensors() -> ResponseReturnValue:
 @bp.post("/sensors")
 def create_sensor() -> ResponseReturnValue:
     name = text_field(json_object(), "name", 64)
-    key = SensorStore(get_db()).save(name)
+    key = SensorStore(get_db()).create(name)
+    if key is None:
+        # Posting an existing name used to rotate its key silently; rotation is the add-sensor CLI command.
+        abort(409, f"Sensor {name} already exists")
     audit("sensor.save", name)
     # The key is shown only here; the database keeps its hash.
     return jsonify({"name": name, "key": key}), 201

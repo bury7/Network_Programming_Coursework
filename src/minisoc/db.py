@@ -35,7 +35,10 @@ def add_user_command(username: str, role: str, password: str) -> None:
 @with_appcontext
 def add_sensor_command(name: str) -> None:
     """Create a honeypot sensor or rotate its key, and print the key once."""
-    key = SensorStore(get_db()).save(name)
+    try:
+        key = SensorStore(get_db()).save(name)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from None
     click.echo(f"Sensor {name} key: {key}")
 
 

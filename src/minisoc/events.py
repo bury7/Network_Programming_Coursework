@@ -11,7 +11,7 @@ from minisoc.auth import admin_required, audit
 from minisoc.db import get_db
 from minisoc.detection import Thresholds, evaluate
 from minisoc.storage import EventStore, NewEvent, SensorStore, timestamp
-from minisoc.web import int_field, json_object, pagination, text_field
+from minisoc.web import int_arg, int_field, json_object, pagination, text_field
 
 MAX_PAYLOAD = 2048
 MAX_PORT = 65535
@@ -58,7 +58,8 @@ def list_events() -> ResponseReturnValue:
     for name in ("src_ip", "sensor"):
         if value := request.args.get(name):
             filters[name] = value
-    if (port := request.args.get("dst_port", type=int)) is not None:
+    port = int_arg("dst_port", None, 1, MAX_PORT, f"dst_port must be an integer from 1 to {MAX_PORT}")
+    if port is not None:
         filters["dst_port"] = port
     if since := request.args.get("since"):
         try:

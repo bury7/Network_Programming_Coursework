@@ -146,6 +146,16 @@ class UserStore:
                 (username, generate_password_hash(password), role, timestamp()),
             )
 
+    def update(self, username: str, *, password: str | None = None, role: str | None = None) -> None:
+        """Change the password, the role or both; a None field keeps its current value."""
+        password_hash = generate_password_hash(password) if password is not None else None
+        with self.connection:
+            self.connection.execute(
+                "UPDATE users SET password_hash = coalesce(?, password_hash), role = coalesce(?, role) "
+                "WHERE username = ?",
+                (password_hash, role, username),
+            )
+
     def verify(self, username: str, password: str) -> Row | None:
         row = self.connection.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         # Hash for unknown users too, so the response time does not reveal which usernames exist.
@@ -184,10 +194,6 @@ class LoginThrottle:
         query = "SELECT count(*) FROM login_failures WHERE remote_addr = ? AND created_at >= ?"
         return self.connection.execute(query, (remote_addr, since)).fetchone()[0]
 
-    def clear(self, remote_addr: str) -> None:
-        with self.connection:
-            self.connection.execute("DELETE FROM login_failures WHERE remote_addr = ?", (remote_addr,))
-
 
 class SensorStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -196,13 +202,33 @@ class SensorStore:
     def save(self, name: str, key: str | None = None) -> str:
         """Create a sensor or rotate its key. Returns the plain key, which is never stored."""
         key = key or secrets.token_urlsafe(32)
-        with self.connection:
-            self.connection.execute(
-                "INSERT INTO sensors (name, key_hash, created_at) VALUES (?, ?, ?) "
-                "ON CONFLICT (name) DO UPDATE SET key_hash = excluded.key_hash",
-                (name, hash_key(key), timestamp()),
-            )
+        try:
+            with self.connection:
+                self.connection.execute(
+                    "INSERT INTO sensors (name, key_hash, created_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT (name) DO UPDATE SET key_hash = excluded.key_hash",
+                    (name, hash_key(key), timestamp()),
+                )
+        except sqlite3.IntegrityError:
+            msg = "this key is already used by another sensor"
+            raise ValueError(msg) from None
         return key
+
+    def create(self, name: str) -> str | None:
+        """Create a sensor with a new random key and return the key, or None if the name is taken."""
+        while True:
+            key = secrets.token_urlsafe(32)
+            with self.connection:
+                row = self.connection.execute(
+                    "INSERT INTO sensors (name, key_hash, created_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT DO NOTHING RETURNING name",
+                    (name, hash_key(key), timestamp()),
+                ).fetchone()
+            if row is not None:
+                return key
+            if self.connection.execute("SELECT 1 FROM sensors WHERE name = ?", (name,)).fetchone():
+                return None
+            # The random key collided with another sensor's key: draw a new one.
 
     def authenticate(self, key: str) -> str | None:
         with self.connection:

@@ -38,6 +38,21 @@ def test_user_validation(client: FlaskClient, body: dict[str, str], error: str) 
     assert response.json == {"error": error}
 
 
+def test_update_keeps_the_fields_that_are_not_given(client: FlaskClient) -> None:
+    client.post("/api/users", json=NEW_USER | {"role": "admin"}, auth=ADMIN)
+    password_only = client.put("/api/users/carol", json={"password": "carol-password-2"}, auth=ADMIN)
+    assert password_only.json["role"] == "admin"
+    role_only = client.put("/api/users/carol", json={"role": "analyst"}, auth=ADMIN)
+    assert role_only.json["role"] == "analyst"
+    assert client.get("/", auth=("carol", "carol-password-2")).status_code == HTTPStatus.OK
+
+    empty = client.put("/api/users/carol", json={}, auth=ADMIN)
+    assert empty.status_code == HTTPStatus.BAD_REQUEST
+    assert empty.json == {"error": "Give a new password, a new role or both"}
+    short = client.put("/api/users/carol", json={"password": "short"}, auth=ADMIN)
+    assert short.status_code == HTTPStatus.BAD_REQUEST
+
+
 def test_user_conflicts(client: FlaskClient) -> None:
     assert client.post("/api/users", json=NEW_USER | {"username": "analyst"}, auth=ADMIN).status_code == 409
     demote = client.put("/api/users/admin", json={"password": ADMIN[1], "role": "analyst"}, auth=ADMIN)
@@ -63,6 +78,15 @@ def test_sensor_keys_are_shown_once_and_can_be_revoked(client: FlaskClient) -> N
     assert client.delete("/api/sensors/dmz", auth=ADMIN).status_code == HTTPStatus.NO_CONTENT
     assert client.post("/api/events", json=event, headers={"X-Sensor-Key": created["key"]}).status_code == 401
     assert client.delete("/api/sensors/dmz", auth=ADMIN).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_posting_an_existing_sensor_does_not_rotate_its_key(client: FlaskClient) -> None:
+    created = client.post("/api/sensors", json={"name": "dmz"}, auth=ADMIN).json
+    again = client.post("/api/sensors", json={"name": "dmz"}, auth=ADMIN)
+    assert again.status_code == HTTPStatus.CONFLICT
+    assert again.json == {"error": "Sensor dmz already exists"}
+    event = {"src_ip": "192.0.2.1", "src_port": 1, "dst_port": 22, "service": "ssh"}
+    assert client.post("/api/events", json=event, headers={"X-Sensor-Key": created["key"]}).status_code == 201
 
 
 def test_audit_is_admin_only(client: FlaskClient) -> None:

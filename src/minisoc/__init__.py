@@ -1,11 +1,10 @@
 """Mini-SOC: honeypot sensors, port scanning and alerting behind a REST API with Basic Auth."""
 
-import json
 from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
 
-from flask import Flask, g
+from flask import Flask, current_app, g
 from werkzeug.exceptions import HTTPException
 lazy from flask.typing import ResponseReturnValue
 
@@ -37,7 +36,7 @@ DEFAULTS = {
 
 def handle_http_error(error: HTTPException) -> ResponseReturnValue:
     response = error.get_response()
-    response.data = json.dumps({"error": error.description})
+    response.data = current_app.json.dumps({"error": error.description})
     response.content_type = "application/json"
     return response
 

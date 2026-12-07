@@ -1,5 +1,6 @@
 """Helpers shared by the API blueprints: JSON bodies, pagination and field validation."""
 
+import sys
 from typing import Any
 
 from flask import abort, request
@@ -35,9 +36,20 @@ def choice_arg(name: str, choices: tuple[str, ...]) -> str | None:
     return value
 
 
+def int_arg[D: (int, None)](name: str, default: D, low: int, high: int, error: str) -> int | D:
+    """Read an integer query argument; a bad value is a 400 instead of being silently ignored."""
+    value = request.args.get(name)
+    if value is None:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        abort(400, error)
+    if not low <= number <= high:
+        abort(400, error)
+    return number
+
+
 def pagination() -> tuple[int, int]:
-    limit = request.args.get("limit", 100, type=int)
-    offset = request.args.get("offset", 0, type=int)
-    if not 1 <= limit <= MAX_LIMIT or offset < 0:
-        abort(400, f"limit must be from 1 to {MAX_LIMIT} and offset must not be negative")
-    return limit, offset
+    error = f"limit must be from 1 to {MAX_LIMIT} and offset must not be negative"
+    return int_arg("limit", 100, 1, MAX_LIMIT, error), int_arg("offset", 0, 0, sys.maxsize, error)

@@ -62,7 +62,7 @@ def require_basic_auth() -> None:
             "Valid username and password are required",
             www_authenticate=WWWAuthenticate("basic", {"realm": "Mini-SOC"}),
         )
-    throttle().clear(remote_addr())
+    # A successful login does not clear the failures: the lockout ends only when its window expires.
     g.user = user
 
 

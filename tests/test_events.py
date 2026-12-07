@@ -84,7 +84,10 @@ def test_list_events_filters_and_paginates(client: FlaskClient) -> None:
     assert len(client.get("/api/events", query_string={"since": past}, auth=ANALYST).json) == 3
 
 
-@pytest.mark.parametrize("query", ["since=yesterday", "limit=0", "limit=501", "offset=-1"])
+@pytest.mark.parametrize(
+    "query",
+    ["since=yesterday", "limit=0", "limit=501", "offset=-1", "limit=ten", "offset=x", "dst_port=ssh", "dst_port=0"],
+)
 def test_list_events_rejects_bad_parameters(client: FlaskClient, query: str) -> None:
     assert client.get(f"/api/events?{query}", auth=ANALYST).status_code == HTTPStatus.BAD_REQUEST
 

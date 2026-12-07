@@ -1,13 +1,13 @@
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
+lazy from pathlib import Path
 
 import pytest
-lazy from flask import Flask
 lazy from flask.testing import FlaskClient
 
-from minisoc import intel
-from tests.conftest import ADMIN, ANALYST, event, ingest
+from minisoc import create_app
+from minisoc.storage import IpInfo
+from tests.conftest import ADMIN, ANALYST, app_config, event, ingest
 
 
 def test_ingest_needs_a_valid_sensor_key(client: FlaskClient) -> None:
@@ -93,13 +93,18 @@ def test_list_events_rejects_bad_parameters(client: FlaskClient, query: str) -> 
     assert client.get(f"/api/events?{query}", auth=ANALYST).status_code == HTTPStatus.BAD_REQUEST
 
 
-def test_get_event_adds_intel_when_enabled(app: Flask, client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+class FakeIntel:
+    def lookup(self, ip: str, _cache: object) -> IpInfo:
+        return IpInfo(ip, "Testland", "AS1", "Test ISP")
+
+
+def test_get_event_adds_intel_only_when_enabled(tmp_path: Path, client: FlaskClient) -> None:
     created = ingest(client)["event"]
     assert "intel" not in client.get(f"/api/events/{created['id']}", auth=ANALYST).json
 
-    app.extensions["settings"] = replace(app.extensions["settings"], intel_enabled=True)
-    monkeypatch.setattr(intel, "lookup", lambda _connection, ip: {"ip": ip, "country": "Testland"})
-    assert client.get(f"/api/events/{created['id']}", auth=ANALYST).json["intel"]["country"] == "Testland"
+    app = create_app(app_config(tmp_path, INTEL_ENABLED=True), intel=FakeIntel())
+    response = app.test_client().get(f"/api/events/{created['id']}", auth=ADMIN)
+    assert response.json["intel"] == {"ip": "203.0.113.7", "country": "Testland", "asn": "AS1", "isp": "Test ISP"}
 
 
 def test_missing_event_is_not_found(client: FlaskClient) -> None:

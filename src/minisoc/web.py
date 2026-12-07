@@ -1,9 +1,14 @@
-"""Helpers shared by the API blueprints: JSON bodies, pagination and field validation."""
+"""Helpers shared by the API blueprints: JSON bodies, query arguments and JSON error responses."""
 
 import sys
 from typing import Any
+lazy from enum import StrEnum
 
-from flask import abort, request
+from flask import abort, current_app, request
+lazy from flask.typing import ResponseReturnValue
+lazy from werkzeug.exceptions import HTTPException
+
+lazy from minisoc.validation import ValidationError
 
 MAX_LIMIT = 500
 
@@ -15,21 +20,7 @@ def json_object() -> dict[str, Any]:
     return data
 
 
-def text_field(data: dict[str, Any], name: str, max_length: int = 200) -> str:
-    value = data.get(name)
-    if not isinstance(value, str) or not value.strip() or len(value) > max_length:
-        abort(400, f"{name} must be a non-empty string of at most {max_length} characters")
-    return value.strip()
-
-
-def int_field(data: dict[str, Any], name: str, low: int, high: int) -> int:
-    value = data.get(name)
-    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-        abort(400, f"{name} must be an integer from {low} to {high}")
-    return value
-
-
-def choice_arg(name: str, choices: tuple[str, ...]) -> str | None:
+def choice_arg(name: str, choices: type[StrEnum]) -> str | None:
     value = request.args.get(name)
     if value is not None and value not in choices:
         abort(400, f"{name} must be one of: {', '.join(choices)}")
@@ -53,3 +44,14 @@ def int_arg[D: (int, None)](name: str, default: D, low: int, high: int, error: s
 def pagination() -> tuple[int, int]:
     error = f"limit must be from 1 to {MAX_LIMIT} and offset must not be negative"
     return int_arg("limit", 100, 1, MAX_LIMIT, error), int_arg("offset", 0, 0, sys.maxsize, error)
+
+
+def handle_http_error(error: HTTPException) -> ResponseReturnValue:
+    response = error.get_response()  # keeps headers such as WWW-Authenticate and Retry-After
+    response.data = current_app.json.dumps({"error": error.description})
+    response.content_type = "application/json"
+    return response
+
+
+def handle_validation_error(error: ValidationError) -> ResponseReturnValue:
+    return {"error": str(error)}, 400

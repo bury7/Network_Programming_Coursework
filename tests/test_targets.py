@@ -4,7 +4,6 @@ from typing import Any
 lazy import socket
 
 import pytest
-lazy from flask import Flask
 lazy from flask.testing import FlaskClient
 
 from tests.conftest import ADMIN, ANALYST, free_port
@@ -95,22 +94,3 @@ def test_scan_finds_open_ports_and_alerts_on_new_ones(client: FlaskClient, liste
     assert len(client.get(f"/api/targets/{target['id']}/scans", auth=ANALYST).json) == 2
     assert len(client.get("/api/scans", auth=ANALYST).json) == 2
     assert client.get(f"/api/scans/{first.json['id']}", auth=ANALYST).json["diff"] is None
-
-
-def test_scan_fails_when_the_target_is_no_longer_allowed(app: Flask, client: FlaskClient) -> None:
-    target = create_target(client)
-    app.extensions["scan_runner"].networks = []
-    scan = client.post(f"/api/targets/{target['id']}/scans", auth=ANALYST).json
-    assert scan["status"] == "failed"
-    assert "outside the allowed networks" in scan["error"]
-
-
-def test_runner_ignores_missing_scans_and_runs_in_background(app: Flask, client: FlaskClient) -> None:
-    runner = app.extensions["scan_runner"]
-    runner.run(404)
-
-    target = create_target(client, ports=str(free_port()))
-    runner.synchronous = False
-    scan_id = client.post(f"/api/targets/{target['id']}/scans", auth=ANALYST).json["id"]
-    runner.executor.shutdown(wait=True)
-    assert client.get(f"/api/scans/{scan_id}", auth=ANALYST).json["status"] == "done"

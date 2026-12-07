@@ -5,8 +5,6 @@ from dataclasses import dataclass, fields
 from datetime import timedelta
 lazy from collections.abc import Mapping
 
-from flask import current_app
-
 ENV_PREFIX = "MINISOC_"
 TRUE_WORDS = {"1", "true", "yes", "on"}
 FALSE_WORDS = {"0", "false", "no", "off", ""}
@@ -64,11 +62,6 @@ class Settings:
             elif ENV_PREFIX + name in environ:
                 values[field.name] = convert(name, environ[ENV_PREFIX + name], field.default)
         return cls(**values)  # ty: ignore[invalid-argument-type]
-
-
-def settings() -> Settings:
-    """The settings of the running app."""
-    return current_app.extensions["settings"]
 
 
 def parse_bool(text: str) -> bool:

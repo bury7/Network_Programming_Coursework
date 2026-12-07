@@ -1,12 +1,14 @@
 """Dashboard summary in JSON, XML or plain text, chosen by the Accept header (the Lab 2 negotiation)."""
 
+from typing import Any
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from flask import Blueprint, Response, jsonify, request
 lazy from flask.typing import ResponseReturnValue
 
-from minisoc.db import get_db
-from minisoc.storage import AlertStore, EventStore, Row, SensorStore, TargetStore
+from minisoc.services import services
+
+type Row = dict[str, Any]
 
 TOP = 5
 
@@ -14,12 +16,11 @@ bp = Blueprint("stats", __name__, url_prefix="/api")
 
 
 def summary() -> Row:
-    connection = get_db()
     return {
-        "events": EventStore(connection).summary(TOP),
-        "alerts": AlertStore(connection).counts(),
-        "sensors": len(SensorStore(connection).list_sensors()),
-        "targets": len(TargetStore(connection).list_targets()),
+        "events": services().events.summary(TOP),
+        "alerts": services().alerts.counts(),
+        "sensors": len(services().sensors.list_sensors()),
+        "targets": len(services().targets.list_targets()),
     }
 
 

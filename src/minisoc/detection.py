@@ -1,51 +1,78 @@
-"""Detection rules run on every honeypot event, and the shared way to raise an alert."""
+"""Detection rules run on every honeypot event, and the one way to raise an alert."""
 
 from dataclasses import dataclass
-from datetime import timedelta
-lazy import sqlite3
+from typing import Protocol
+lazy from collections.abc import Iterable
+lazy from datetime import datetime, timedelta
 
-from minisoc.storage import AlertStore, EventStore, Row, utcnow
-lazy from minisoc.notify import TelegramNotifier
+from minisoc.storage import NewAlert, Severity, utcnow
+lazy from minisoc.config import Settings
+lazy from minisoc.notify import Notifier
+lazy from minisoc.storage import Alert, AlertStore, Event
+
+
+class EventCounts(Protocol):
+    def count_hits(self, src_ip: str, dst_port: int, since: datetime) -> int: ...
+    def distinct_ports(self, src_ip: str, since: datetime) -> int: ...
+
+
+class Rule(Protocol):
+    def check(self, event: Event, events: EventCounts) -> NewAlert | None: ...
+
+
+def minutes(window: timedelta) -> int:
+    return int(window.total_seconds() // 60)
 
 
 @dataclass(frozen=True)
-class Thresholds:
-    bruteforce_hits: int = 5
-    portscan_ports: int = 3
-    window: timedelta = timedelta(minutes=5)
+class BruteForceRule:
+    """Many connections from one source to the same honeypot port."""
+
+    hits: int
+    window: timedelta
+
+    def check(self, event: Event, events: EventCounts) -> NewAlert | None:
+        hits = events.count_hits(event.src_ip, event.dst_port, utcnow() - self.window)
+        if hits < self.hits:
+            return None
+        message = f"{hits} connections to {event.service} port {event.dst_port} within {minutes(self.window)} min"
+        return NewAlert("honeypot-bruteforce", Severity.HIGH, event.src_ip, message)
 
 
-def raise_alert(
-    connection: sqlite3.Connection,
-    notifier: TelegramNotifier,
-    alert: tuple[str, str, str, str],
-) -> Row | None:
-    """Create an alert (rule, severity, source, message) unless the same rule is already open for the source."""
-    rule, severity, source, message = alert
-    alerts = AlertStore(connection)
-    if alerts.is_open(rule, source):
-        return None
-    created = alerts.add(rule, severity, source, message)
-    notifier.send_alert(created)
-    return created
+@dataclass(frozen=True)
+class PortScanRule:
+    """One source touching many different honeypot ports."""
+
+    ports: int
+    window: timedelta
+
+    def check(self, event: Event, events: EventCounts) -> NewAlert | None:
+        ports = events.distinct_ports(event.src_ip, utcnow() - self.window)
+        if ports < self.ports:
+            return None
+        message = f"{ports} different honeypot ports within {minutes(self.window)} min"
+        return NewAlert("port-scan", Severity.MEDIUM, event.src_ip, message)
 
 
-def evaluate(
-    connection: sqlite3.Connection, notifier: TelegramNotifier, event: Row, thresholds: Thresholds
-) -> list[Row]:
-    events = EventStore(connection)
-    since = utcnow() - thresholds.window
-    minutes = int(thresholds.window.total_seconds() // 60)
-    src_ip, port = event["src_ip"], event["dst_port"]
-    candidates = []
+def default_rules(settings: Settings) -> tuple[Rule, ...]:
+    return (
+        BruteForceRule(settings.bruteforce_hits, settings.detection_window),
+        PortScanRule(settings.portscan_ports, settings.detection_window),
+    )
 
-    hits = events.count_hits(src_ip, port, since)
-    if hits >= thresholds.bruteforce_hits:
-        message = f"{hits} connections to {event['service']} port {port} within {minutes} min"
-        candidates.append(("honeypot-bruteforce", "high", src_ip, message))
 
-    ports = events.distinct_ports(src_ip, since)
-    if ports >= thresholds.portscan_ports:
-        candidates.append(("port-scan", "medium", src_ip, f"{ports} different honeypot ports within {minutes} min"))
+class AlertService:
+    def __init__(self, alerts: AlertStore, notifier: Notifier) -> None:
+        self.alerts = alerts
+        self.notifier = notifier
 
-    return [alert for candidate in candidates if (alert := raise_alert(connection, notifier, candidate))]
+    def raise_alert(self, alert: NewAlert) -> Alert | None:
+        """Create and announce the alert, unless the same rule is already open for the source."""
+        created = self.alerts.add(alert)
+        if created is not None:
+            self.notifier.send_alert(created)
+        return created
+
+    def evaluate(self, event: Event, events: EventCounts, rules: Iterable[Rule]) -> list[Alert]:
+        candidates = [alert for rule in rules if (alert := rule.check(event, events))]
+        return [created for alert in candidates if (created := self.raise_alert(alert))]

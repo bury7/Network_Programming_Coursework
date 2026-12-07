@@ -11,6 +11,7 @@ import selectors
 import socket
 import threading
 from dataclasses import dataclass
+from typing import Protocol
 
 import requests
 
@@ -49,10 +50,16 @@ def parse_listeners(spec: str) -> list[Listener]:
     return listeners
 
 
+class EventReporter(Protocol):
+    def report(self, event: dict[str, str | int]) -> bool: ...
+
+
 class Reporter:
-    def __init__(self, api_url: str, key: str, timeout: float = 5) -> None:
+    """Posts events to the Mini-SOC API with the sensor key."""
+
+    def __init__(self, api_url: str, key: str, timeout: float = 5, session: requests.Session | None = None) -> None:
         self.url = f"{api_url.rstrip('/')}/api/events"
-        self.session = requests.Session()
+        self.session = session or requests.Session()
         self.session.headers["X-Sensor-Key"] = key
         self.timeout = timeout
 
@@ -70,7 +77,7 @@ class Honeypot:
     def __init__(  # noqa: PLR0913
         self,
         listeners: list[Listener],
-        reporter: Reporter,
+        reporter: EventReporter,
         *,
         host: str = "0.0.0.0",  # noqa: S104 - a sensor has to be reachable by attackers
         read_timeout: float = 5,
@@ -162,7 +169,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--listen",
         type=parse_listeners,
-        default=parse_listeners(os.getenv("HONEYPOT_LISTEN", DEFAULT_LISTEN)),
+        # argparse runs a string default through type too, so a bad HONEYPOT_LISTEN is a usage error, not a crash.
+        default=os.getenv("HONEYPOT_LISTEN", DEFAULT_LISTEN),
         help=f"PORT:SERVICE list, default {DEFAULT_LISTEN}",
     )
     args = parser.parse_args(argv)

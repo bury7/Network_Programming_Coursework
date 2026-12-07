@@ -1,4 +1,3 @@
-from contextlib import closing
 from http import HTTPStatus
 from importlib.metadata import version
 
@@ -6,9 +5,8 @@ import pytest
 lazy from flask import Flask
 lazy from flask.testing import FlaskClient
 
-from minisoc.db import get_db
-from minisoc.storage import AlertStore, AuditLog, SensorStore, connect
-from tests.conftest import ADMIN, ANALYST
+from minisoc.storage import AlertStore, AuditLog, SensorStore
+from tests.conftest import ADMIN, ANALYST, RecordingNotifier, database
 
 
 def test_request_without_credentials_is_rejected(client: FlaskClient) -> None:
@@ -35,7 +33,9 @@ def test_health_needs_no_credentials(client: FlaskClient) -> None:
     assert client.get("/health").json == {"status": "ok"}
 
 
-def test_repeated_failures_lock_the_address_and_raise_an_alert(app: Flask, client: FlaskClient) -> None:
+def test_repeated_failures_lock_the_address_and_raise_an_alert(
+    app: Flask, client: FlaskClient, notifier: RecordingNotifier
+) -> None:
     for _ in range(3):
         assert client.get("/", auth=(ADMIN[0], "guess")).status_code == HTTPStatus.UNAUTHORIZED
 
@@ -43,11 +43,12 @@ def test_repeated_failures_lock_the_address_and_raise_an_alert(app: Flask, clien
     assert locked.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert locked.headers["Retry-After"] == "900"
 
-    with closing(connect(app.extensions["settings"].database)) as connection:
+    with database(app) as connection:
         alerts = AlertStore(connection).list_alerts(None, None)
         audit = AuditLog(connection).list_entries(None, 10, 0)
-    assert [(alert["rule"], alert["source"]) for alert in alerts] == [("api-bruteforce", "127.0.0.1")]
-    assert {entry["action"] for entry in audit} == {"login.failed"}
+    assert [(alert.rule, alert.source) for alert in alerts] == [("api-bruteforce", "127.0.0.1")]
+    assert notifier.alerts == alerts
+    assert {entry.action for entry in audit} == {"login.failed"}
 
 
 def test_successful_login_does_not_reset_the_failure_count(client: FlaskClient) -> None:
@@ -77,8 +78,9 @@ def test_cli_commands_create_users_and_sensors(app: Flask, client: FlaskClient) 
     assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
-def test_cli_refuses_a_sensor_key_used_by_another_sensor(app: Flask) -> None:
-    with app.app_context():
-        SensorStore(get_db()).save("other", "shared-key")
+def test_a_sensor_key_used_by_another_sensor_is_refused(app: Flask) -> None:
+    with database(app) as connection:
+        sensors = SensorStore(connection)
+        sensors.save("other", "shared-key")
         with pytest.raises(ValueError, match="already used by another sensor"):
-            SensorStore(get_db()).save("sensor-1", "shared-key")
+            sensors.save("sensor-1", "shared-key")

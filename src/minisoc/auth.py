@@ -3,16 +3,14 @@
 from functools import wraps
 lazy from collections.abc import Callable
 
-from flask import Flask, abort, current_app, g, request
+from flask import abort, g, request
 from werkzeug.datastructures import WWWAuthenticate
 
-from minisoc.config import settings
-from minisoc.db import get_db
-from minisoc.detection import raise_alert
-from minisoc.storage import AuditLog, LoginThrottle, UserStore
+from minisoc.services import services
+from minisoc.storage import NewAlert, Role, Severity
 
 # Sensors authenticate with their own key, and the health check is for container probes.
-PUBLIC_ENDPOINTS = {"health", "events.ingest", "static"}
+PUBLIC_ENDPOINTS = {"core.health", "events.ingest", "static"}
 
 
 def remote_addr() -> str:
@@ -20,26 +18,23 @@ def remote_addr() -> str:
 
 
 def audit(action: str, details: str = "") -> None:
-    username = g.user["username"] if "user" in g else "-"
-    AuditLog(get_db()).add(username, action, details, remote_addr())
-
-
-def throttle() -> LoginThrottle:
-    return LoginThrottle(get_db(), settings().login_window)
+    username = g.user.username if "user" in g else "-"
+    services().audit_log.add(username, action, details, remote_addr())
 
 
 def reject_locked_out() -> None:
-    if throttle().recent_failures(remote_addr()) >= settings().login_max_failures:
-        abort(429, "Too many failed logins, try again later", retry_after=settings().login_window_seconds)
+    settings = services().settings
+    if services().throttle.recent_failures(remote_addr()) >= settings.login_max_failures:
+        abort(429, "Too many failed logins, try again later", retry_after=settings.login_window_seconds)
 
 
 def record_failure(username: str) -> None:
-    address = remote_addr()
-    throttle().record_failure(username, address)
-    AuditLog(get_db()).add(username or "-", "login.failed", "", address)
-    if throttle().recent_failures(address) >= settings().login_max_failures:
-        message = f"API login locked after {settings().login_max_failures} failed attempts"
-        raise_alert(get_db(), current_app.extensions["notifier"], ("api-bruteforce", "high", address, message))
+    address, limit = remote_addr(), services().settings.login_max_failures
+    services().throttle.record_failure(username, address)
+    services().audit_log.add(username or "-", "login.failed", "", address)
+    if services().throttle.recent_failures(address) >= limit:
+        message = f"API login locked after {limit} failed attempts"
+        services().alert_service.raise_alert(NewAlert("api-bruteforce", Severity.HIGH, address, message))
 
 
 def require_basic_auth() -> None:
@@ -49,7 +44,7 @@ def require_basic_auth() -> None:
     auth = request.authorization
     user = None
     if auth is not None and auth.type == "basic":
-        user = UserStore(get_db()).verify(auth.username or "", auth.password or "")
+        user = services().users.verify(auth.username or "", auth.password or "")
     if user is None:
         if auth is not None:
             record_failure(auth.username or "")
@@ -62,15 +57,15 @@ def require_basic_auth() -> None:
     g.user = user
 
 
+def require_admin() -> None:
+    if g.user.role != Role.ADMIN:
+        abort(403, "This action needs the admin role")
+
+
 def admin_required[**P, R](view: Callable[P, R]) -> Callable[P, R]:
     @wraps(view)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        if g.user["role"] != "admin":
-            abort(403, "This action needs the admin role")
+        require_admin()
         return view(*args, **kwargs)
 
     return wrapper
-
-
-def init_app(app: Flask) -> None:
-    app.before_request(require_basic_auth)

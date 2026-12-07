@@ -11,7 +11,7 @@ from minisoc.honeypot import Honeypot, Listener, Reporter
 from tests.conftest import free_port
 
 
-class RecordingReporter(Reporter):
+class RecordingReporter:
     def __init__(self) -> None:
         self.events: list[dict[str, str | int]] = []
         self.received = threading.Event()
@@ -101,34 +101,57 @@ def test_accept_ignores_a_connection_that_is_already_gone() -> None:
         Honeypot([], RecordingReporter()).accept(server, Listener(1, "ssh"))
 
 
-def test_reporter_posts_events_with_the_sensor_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    reporter = Reporter("http://soc:5000/", "key-1")
-    calls = []
+class FakeSession:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.headers: dict[str, str] = {}
+        self.calls: list[tuple[str, dict[str, object]]] = []
 
-    class Ok:
-        def raise_for_status(self) -> None:
-            pass
+    def post(self, url: str, **kwargs: object) -> FakeSession:
+        if self.fail:
+            raise requests.ConnectionError
+        self.calls.append((url, kwargs))
+        return self
 
-    monkeypatch.setattr(reporter.session, "post", lambda url, **kwargs: calls.append((url, kwargs)) or Ok())
+    def raise_for_status(self) -> None:
+        pass
+
+
+def test_reporter_posts_events_with_the_sensor_key() -> None:
+    session = FakeSession()
+    reporter = Reporter("http://soc:5000/", "key-1", session=session)
     assert reporter.report({"src_ip": "192.0.2.1"}) is True
-    assert calls[0][0] == "http://soc:5000/api/events"
-    assert reporter.session.headers["X-Sensor-Key"] == "key-1"
+    assert session.calls == [("http://soc:5000/api/events", {"json": {"src_ip": "192.0.2.1"}, "timeout": 5})]
+    assert session.headers["X-Sensor-Key"] == "key-1"
 
 
-def test_reporter_survives_api_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    reporter = Reporter("http://soc:5000", "key-1")
-
-    def fail(*_args: object, **_kwargs: object) -> None:
-        raise requests.ConnectionError
-
-    monkeypatch.setattr(reporter.session, "post", fail)
+def test_reporter_survives_api_errors() -> None:
+    reporter = Reporter("http://soc:5000", "key-1", session=FakeSession(fail=True))
     assert reporter.report({"src_ip": "192.0.2.1"}) is False
+
+
+def test_a_port_that_cannot_be_bound_releases_the_ports_bound_before_it() -> None:
+    first = free_port()
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        pot = Honeypot(
+            [Listener(first, "ssh"), Listener(taken.getsockname()[1], "http")], RecordingReporter(), host="127.0.0.1"
+        )
+        with pytest.raises(OSError, match="in use"):
+            pot.serve_forever()
+    with socket.create_server(("127.0.0.1", first)):  # free again
+        pass
 
 
 def test_parse_args_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SENSOR_KEY", "env-key")
     args = honeypot.parse_args(["--listen", "2200:ssh"])
     assert (args.key, args.listen, args.api_url) == ("env-key", [Listener(2200, "ssh")], "http://127.0.0.1:5000")
+
+
+def test_parse_args_reports_a_bad_listen_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HONEYPOT_LISTEN", "22:gopher")
+    with pytest.raises(SystemExit):
+        honeypot.parse_args(["--key", "k"])
 
 
 def test_parse_args_requires_a_key(monkeypatch: pytest.MonkeyPatch) -> None:

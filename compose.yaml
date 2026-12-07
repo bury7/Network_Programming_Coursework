@@ -4,6 +4,9 @@ services:
   api:
     build: .
     image: minisoc
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       MINISOC_ADMIN_USERNAME: ${MINISOC_ADMIN_USERNAME:-admin}
       MINISOC_ADMIN_PASSWORD: ${MINISOC_ADMIN_PASSWORD:?set MINISOC_ADMIN_PASSWORD in .env}
@@ -12,14 +15,18 @@ services:
       MINISOC_TELEGRAM_BOT_TOKEN: ${MINISOC_TELEGRAM_BOT_TOKEN:-}
       MINISOC_TELEGRAM_CHAT_ID: ${MINISOC_TELEGRAM_CHAT_ID:-}
       MINISOC_INTEL_ENABLED: ${MINISOC_INTEL_ENABLED:-false}
+    # The API is published on the loopback interface only; put a TLS reverse proxy in front to expose it.
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
       - minisoc-data:/app/instance
 
   honeypot:
     image: minisoc
     command: ["minisoc-honeypot"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       SENSOR_API_URL: http://api:5000
       SENSOR_KEY: ${SENSOR_KEY:?set SENSOR_KEY in .env}

@@ -17,18 +17,17 @@ RUN uv sync --locked --no-dev --no-cache
 
 FROM python:3.15-slim-trixie
 
+# gunicorn reads WEB_CONCURRENCY as its number of worker processes; override it with docker run -e.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    WEB_CONCURRENCY=2
 
 WORKDIR /app
 
 COPY --from=builder /app /app
 
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system appuser \
+RUN useradd --system --create-home appuser \
     && mkdir instance \
     && chown appuser instance
 USER appuser
@@ -37,4 +36,4 @@ USER appuser
 EXPOSE 5000 2121 2222 2323 2525 8081
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)" || exit 1
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "4", "--preload", "--access-logfile", "-", "minisoc:create_app()"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--threads", "4", "--preload", "--access-logfile", "-", "minisoc:create_app()"]

@@ -42,3 +42,13 @@ def test_alert_update_validates_status(client: FlaskClient) -> None:
 def test_missing_alert_is_not_found(client: FlaskClient) -> None:
     assert client.get("/api/alerts/9", auth=ANALYST).status_code == HTTPStatus.NOT_FOUND
     assert client.put("/api/alerts/9", json={"status": "closed"}, auth=ANALYST).status_code == HTTPStatus.NOT_FOUND
+
+
+def test_reopening_a_closed_alert_that_fired_again_is_a_conflict(client: FlaskClient) -> None:
+    make_alerts(client)
+    closed = client.get("/api/alerts?severity=high", auth=ANALYST).json[0]["id"]
+    client.put(f"/api/alerts/{closed}", json={"status": "closed"}, auth=ANALYST)
+    ingest(client, dst_port=23)  # the rule fires again and opens a new alert
+    response = client.put(f"/api/alerts/{closed}", json={"status": "open"}, auth=ANALYST)
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json == {"error": "Another alert for the same rule and source is already open"}

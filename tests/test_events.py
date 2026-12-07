@@ -7,7 +7,7 @@ lazy from flask.testing import FlaskClient
 
 from minisoc import create_app
 from minisoc.storage import IpInfo
-from tests.conftest import ADMIN, ANALYST, app_config, event, ingest
+from tests.conftest import ADMIN, ANALYST, RecordingNotifier, app_config, event, ingest
 
 
 def test_ingest_needs_a_valid_sensor_key(client: FlaskClient) -> None:
@@ -46,13 +46,14 @@ def test_ingest_stores_the_event_and_truncates_the_payload(client: FlaskClient) 
     assert client.get(f"/api/events/{created['id']}", auth=ANALYST).json == created
 
 
-def test_repeated_hits_raise_one_bruteforce_alert(client: FlaskClient) -> None:
+def test_repeated_hits_raise_one_bruteforce_alert(client: FlaskClient, notifier: RecordingNotifier) -> None:
     assert ingest(client)["alerts"] == []
     assert ingest(client)["alerts"] == []
     alerts = ingest(client)["alerts"]
     assert [(alert["rule"], alert["severity"]) for alert in alerts] == [("honeypot-bruteforce", "high")]
     assert "3 connections to ssh port 2222" in alerts[0]["message"]
     assert ingest(client)["alerts"] == []
+    assert [alert.id for alert in notifier.alerts] == [alerts[0]["id"]]
 
 
 def test_hits_on_many_ports_raise_a_port_scan_alert(client: FlaskClient) -> None:

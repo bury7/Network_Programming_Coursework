@@ -2,11 +2,13 @@ import threading
 from http import HTTPStatus
 from typing import Any
 lazy import socket
+lazy from pathlib import Path
 
 import pytest
 lazy from flask.testing import FlaskClient
 
-from tests.conftest import ADMIN, ANALYST, free_port
+from minisoc import create_app
+from tests.conftest import ADMIN, ANALYST, app_config, database, free_port
 
 TARGET = {"name": "lab server", "host": "127.0.0.1", "ports": "22"}
 
@@ -94,3 +96,25 @@ def test_scan_finds_open_ports_and_alerts_on_new_ones(client: FlaskClient, liste
     assert len(client.get(f"/api/targets/{target['id']}/scans", auth=ANALYST).json) == 2
     assert len(client.get("/api/scans", auth=ANALYST).json) == 2
     assert client.get(f"/api/scans/{first.json['id']}", auth=ANALYST).json["diff"] is None
+
+
+def test_a_full_scan_queue_refuses_new_scans(tmp_path: Path) -> None:
+    client = create_app(app_config(tmp_path, SCAN_SYNC=False, SCAN_QUEUE_SIZE=0)).test_client()
+    target = create_target(client)
+    response = client.post(f"/api/targets/{target['id']}/scans", auth=ADMIN)
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert client.get("/api/scans", auth=ADMIN).json[0]["error"] == "the scan queue is full"
+
+
+def test_scans_interrupted_by_a_restart_are_failed(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    client = create_app(app_config(tmp_path, SCAN_SYNC=False, SCAN_QUEUE_SIZE=0)).test_client()
+    target = create_target(client)
+    client.post(f"/api/targets/{target['id']}/scans", auth=ADMIN)
+    with database(client.application) as connection:
+        connection.execute("UPDATE scans SET status = 'running', error = NULL")
+        connection.commit()
+
+    restarted = create_app(app_config(tmp_path)).test_client()
+    assert "Marked 1 unfinished scans" in caplog.text
+    scan = restarted.get("/api/scans", auth=ADMIN).json[0]
+    assert (scan["status"], scan["error"]) == ("failed", "interrupted: the server stopped before the scan finished")

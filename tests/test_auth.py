@@ -1,5 +1,6 @@
 from contextlib import closing
 from http import HTTPStatus
+from importlib.metadata import version
 
 import pytest
 lazy from flask import Flask
@@ -26,6 +27,7 @@ def test_valid_credentials_return_service_info(client: FlaskClient) -> None:
     response = client.get("/", auth=ANALYST)
     assert response.status_code == HTTPStatus.OK
     assert response.json["service"] == "Mini-SOC"
+    assert response.json["version"] == version("minisoc")
     assert response.json["user"] == {"username": "analyst", "role": "analyst"}
 
 

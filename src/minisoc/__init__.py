@@ -42,7 +42,7 @@ def handle_http_error(error: HTTPException) -> ResponseReturnValue:
 
 
 def index() -> ResponseReturnValue:
-    return {"service": "Mini-SOC", "version": version("network-programming-coursework"), "user": g.user}
+    return {"service": "Mini-SOC", "version": version("minisoc"), "user": g.user}
 
 
 def health() -> ResponseReturnValue:

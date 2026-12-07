@@ -1,7 +1,7 @@
 [project]
 authors     = [{name = "Artem Nizhyvenko"}]
 description = "Mini-SOC: honeypot sensors, port scanning and alerting behind a Flask REST API with Basic Auth"
-name        = "Network_Programming_Coursework"
+name        = "minisoc"
 readme      = "README.md"
 version     = "0.1.0"
 

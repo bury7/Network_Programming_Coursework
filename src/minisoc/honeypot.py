@@ -87,25 +87,21 @@ class Honeypot:
         self.stopped = threading.Event()
         self.ready = threading.Event()
 
-    def bind(self) -> list[socket.socket]:
-        sockets = []
-        for listener in self.listeners:
-            server = socket.create_server((self.host, listener.port), reuse_port=False)
-            server.setblocking(False)  # noqa: FBT003
-            self.selector.register(server, selectors.EVENT_READ, listener)
-            sockets.append(server)
-        return sockets
-
     def serve_forever(self) -> None:
-        sockets = self.bind()
-        self.ready.set()
+        sockets: list[socket.socket] = []
         try:
+            for listener in self.listeners:
+                server = socket.create_server((self.host, listener.port), reuse_port=False)
+                sockets.append(server)
+                server.setblocking(False)  # noqa: FBT003
+                self.selector.register(server, selectors.EVENT_READ, listener)
+            self.ready.set()
             while not self.stopped.is_set():
                 for key, _ in self.selector.select(timeout=0.2):
                     self.accept(key.fileobj, key.data)  # ty: ignore[invalid-argument-type]
         finally:
+            # Also runs when a later port fails to bind, so the sockets bound before it are not leaked.
             for server in sockets:
-                self.selector.unregister(server)
                 server.close()
             self.selector.close()
 

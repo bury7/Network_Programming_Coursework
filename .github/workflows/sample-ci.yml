@@ -7,14 +7,19 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+# A newer push to the same branch or pull request cancels the run that is still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  COVERAGE_MIN: 90
   IMAGE_NAME: network-programming-coursework
 
 jobs:
   test:
     name: Checks, tests & coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -39,25 +44,16 @@ jobs:
       - name: Type check
         run: uv run ty check
 
+      # The coverage minimum is fail_under in pyproject.toml; pytest fails the step below it.
       - name: Run tests with coverage
-        run: uv run pytest --cov-report=xml --junitxml=reports/junit.xml --cov-fail-under=0
+        run: uv run pytest --cov-report=xml --junitxml=reports/junit.xml
 
-      - name: Check coverage >= ${{ env.COVERAGE_MIN }}%
-        run: |
-          TOTAL=$(uv run coverage report --format=total)
-          {
-            echo "### Test coverage: ${TOTAL}% (minimum ${COVERAGE_MIN}%)"
-            echo '```'
-            uv run coverage report
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$TOTAL" -lt "$COVERAGE_MIN" ]; then
-            echo "::error title=Coverage too low::Coverage ${TOTAL}% is below ${COVERAGE_MIN}%"
-            exit 1
-          fi
+      - name: Coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage.xml') != '' }}
+        run: uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test reports
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-reports
@@ -69,6 +65,7 @@ jobs:
     name: Build, smoke test & push image
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -76,15 +73,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          # Pull requests from forks get no secrets; the image is then only built and tested.
+          images: ${{ secrets.DOCKERHUB_USERNAME || 'local' }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=long,prefix=
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # Built once and loaded into the runner's Docker, so the image that passes the smoke test is the one pushed.
       - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .
           load: true
-          tags: minisoc:ci
+          tags: |
+            minisoc:ci
+            ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -104,19 +115,12 @@ jobs:
         run: docker logs minisoc
 
       - name: Log in to Docker Hub
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Push image to Docker Hub
-        if: github.event_name == 'push'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
-          cache-from: type=gha
+      - name: Push the tested image to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push --all-tags "${{ secrets.DOCKERHUB_USERNAME }}/${IMAGE_NAME}"

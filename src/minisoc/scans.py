@@ -15,10 +15,11 @@ logger = logging.getLogger(__name__)
 
 class ScanRunner:
     def __init__(self, app: Flask) -> None:
-        self.database = app.config["DATABASE"]
-        self.timeout = float(app.config["SCAN_TIMEOUT"])
-        self.networks = scanner.parse_networks(app.config["ALLOWED_SCAN_NETWORKS"])
-        self.synchronous = bool(app.config["SCAN_SYNC"])
+        settings = app.extensions["settings"]
+        self.database = settings.database
+        self.timeout = settings.scan_timeout
+        self.networks = scanner.parse_networks(settings.allowed_scan_networks)
+        self.synchronous = settings.scan_sync
         self.notifier = app.extensions["notifier"]
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scan")
 

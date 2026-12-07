@@ -8,6 +8,7 @@ lazy from flask.typing import ResponseReturnValue
 
 from minisoc import intel
 from minisoc.auth import admin_required, audit
+from minisoc.config import settings
 from minisoc.db import get_db
 from minisoc.detection import Thresholds, evaluate
 from minisoc.storage import EventStore, NewEvent, SensorStore, timestamp
@@ -38,8 +39,8 @@ def parse_event(data: dict[str, object]) -> NewEvent:
 
 
 def thresholds() -> Thresholds:
-    config = current_app.config
-    return Thresholds(config["BRUTEFORCE_HITS"], config["PORTSCAN_PORTS"], config["DETECTION_WINDOW"])
+    config = settings()
+    return Thresholds(config.bruteforce_hits, config.portscan_ports, config.detection_window)
 
 
 @bp.post("")
@@ -77,7 +78,7 @@ def get_event(event_id: int) -> ResponseReturnValue:
     event = EventStore(get_db()).get(event_id)
     if event is None:
         abort(404, f"Event {event_id} not found")
-    if current_app.config["INTEL_ENABLED"]:
+    if settings().intel_enabled:
         event["intel"] = intel.lookup(get_db(), event["src_ip"])
     return jsonify(event)
 

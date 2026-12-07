@@ -48,7 +48,7 @@ def app(tmp_path: Path) -> Flask:
             "PORTSCAN_PORTS": 3,
         }
     )
-    with closing(connect(app.config["DATABASE"])) as connection:
+    with closing(connect(app.extensions["settings"].database)) as connection:
         UserStore(connection).save(*ANALYST, role="analyst")
     return app
 

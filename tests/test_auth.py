@@ -43,7 +43,7 @@ def test_repeated_failures_lock_the_address_and_raise_an_alert(app: Flask, clien
     assert locked.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert locked.headers["Retry-After"] == "900"
 
-    with closing(connect(app.config["DATABASE"])) as connection:
+    with closing(connect(app.extensions["settings"].database)) as connection:
         alerts = AlertStore(connection).list_alerts(None, None)
         audit = AuditLog(connection).list_entries(None, 10, 0)
     assert [(alert["rule"], alert["source"]) for alert in alerts] == [("api-bruteforce", "127.0.0.1")]

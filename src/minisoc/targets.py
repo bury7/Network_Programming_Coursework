@@ -5,6 +5,7 @@ lazy from flask.typing import ResponseReturnValue
 
 from minisoc import scanner
 from minisoc.auth import admin_required, audit
+from minisoc.config import settings
 from minisoc.db import get_db
 from minisoc.scans import diff
 from minisoc.storage import NewTarget, ScanStore, TargetStore
@@ -21,7 +22,7 @@ def parse_target(data: dict[str, object]) -> NewTarget:
     except ValueError as error:
         abort(400, f"ports: {error}")
     try:
-        scanner.allowed_address(host, scanner.parse_networks(current_app.config["ALLOWED_SCAN_NETWORKS"]))
+        scanner.allowed_address(host, scanner.parse_networks(settings().allowed_scan_networks))
     except scanner.ScanNotAllowedError as error:
         abort(403, str(error))
     return {"name": text_field(data, "name"), "host": host, "ports": ports}

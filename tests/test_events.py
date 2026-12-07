@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 
@@ -96,7 +97,7 @@ def test_get_event_adds_intel_when_enabled(app: Flask, client: FlaskClient, monk
     created = ingest(client)["event"]
     assert "intel" not in client.get(f"/api/events/{created['id']}", auth=ANALYST).json
 
-    app.config["INTEL_ENABLED"] = True
+    app.extensions["settings"] = replace(app.extensions["settings"], intel_enabled=True)
     monkeypatch.setattr(intel, "lookup", lambda _connection, ip: {"ip": ip, "country": "Testland"})
     assert client.get(f"/api/events/{created['id']}", auth=ANALYST).json["intel"]["country"] == "Testland"
 
